@@ -27,10 +27,11 @@ On a cron schedule (four times daily, `.github/workflows/daily-contribution.yml:
 `workflow_dispatch`, the job:
 
 1. Calls the GitHub Events API (`GET /users/TeslimAdeyanju/events`) using a PAT (`secrets.GH_PAT`,
-   not the default `GITHUB_TOKEN` — that's scoped only to this repo) to pull `PushEvent`s from
-   today, across all repos, excluding this journey repo itself.
-2. Tallies commit count and touched repo names with `jq`, and writes `logs/<YYYY-MM-DD>.md` plus a
-   full `README.md` rewrite reflecting that real activity (or "no commits yet today" if none).
+   not the default `GITHUB_TOKEN`, which is scoped only to this repo) to find today's **public**
+   `PushEvent`s, excluding this repo. Private activity is left out on purpose because this repo is public.
+2. The feed has no commit list (removed by GitHub on 7 October 2025), so each push is looked up with the
+   compare endpoint (`before...head`). Commits are counted once per hash, then written to
+   `logs/<YYYY-MM-DD>.md` and a full `README.md` rewrite.
 3. Commits with a time-of-day-flavored message and pushes, retrying with `git pull --rebase` on
    rejection (up to 5 attempts) — this exists because a second, now-deleted, identically-scheduled
    workflow used to race this one for the push. Keep the retry loop even without that duplicate;
@@ -49,12 +50,6 @@ Required repo secrets (Settings → Secrets and variables → Actions):
 - `MAIL_USERNAME` / `MAIL_PASSWORD` — Gmail address and a Gmail **App Password** (not the account
   password; requires 2FA enabled on the account) used for SMTP.
 
-The push step retries with `git pull --rebase origin main` on rejection (up to 5 attempts with a
-random backoff) — this exists specifically because a second, now-deleted, identically-scheduled
-workflow used to race this one for the push and fail non-fast-forward. Keep this retry loop even
-though the duplicate is gone; it's cheap insurance against any future concurrent run (e.g. a manual
-`workflow_dispatch` firing close to a scheduled one).
-
 ## Making changes
 
 - Edit `.github/workflows/daily-contribution.yml` directly; there's no separate build/package step.
@@ -62,3 +57,5 @@ though the duplicate is gone; it's cheap insurance against any future concurrent
   bash — there is no CI lint step in this repo for the workflow file itself.
 - To test end-to-end, trigger the workflow manually via `workflow_dispatch` (GitHub UI or
   `gh workflow run daily-contribution.yml`) rather than waiting for the cron schedule.
+
+GitHub disables scheduled workflows after long repository inactivity; re-enable it in the Actions tab.

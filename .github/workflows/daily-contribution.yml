@@ -30,16 +30,34 @@ jobs:
           SINCE="${DATE}T00:00:00Z"
           THIS_REPO="${{ github.repository }}"
 
-          # Pull today's push events for the user, excluding this journey repo itself
-          curl -s -H "Authorization: token $GH_PAT" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/users/$GITHUB_USERNAME/events?per_page=100" \
-            | jq --arg since "$SINCE" --arg repo "$THIS_REPO" \
-              '[.[] | select(.type == "PushEvent") | select(.created_at >= $since) | select(.repo.name != $repo)]' \
-            > /tmp/push_events.json
+          # Pull today's public push events for the user, excluding this journey repo itself.
+          # Public only: this repository is public, so private repo names and messages must not be written here.
+          api() {
+            curl -sf -H "Authorization: token $GH_PAT" \
+              -H "Accept: application/vnd.github+json" "https://api.github.com/$1"
+          }
+          EVENTS=$(api "users/$GITHUB_USERNAME/events?per_page=100")
 
-          COMMIT_COUNT=$(jq '[.[].payload.commits[]] | length' /tmp/push_events.json)
-          REPOS=$(jq -r '[.[].repo.name] | unique | join(", ")' /tmp/push_events.json)
+          # The events feed no longer lists commits, only each push's before and head hashes
+          echo "$EVENTS" | jq -r --arg since "$SINCE" --arg repo "$THIS_REPO" \
+            '.[] | select(.type == "PushEvent" and .public and .created_at >= $since and .repo.name != $repo)
+             | "\(.repo.name) \(.payload.before) \(.payload.head)"' > /tmp/pushes.txt
+
+          # Look up the commits in each push. A new branch or force push cannot be compared,
+          # so fall back to the head commit alone.
+          : > /tmp/commits.jsonl
+          while read -r NAME BEFORE HEAD; do
+            if RESULT=$(api "repos/$NAME/compare/$BEFORE...$HEAD"); then
+              echo "$RESULT" | jq -c --arg name "$NAME" '.commits[] | {repo: $name, sha, message: .commit.message}' >> /tmp/commits.jsonl
+            elif RESULT=$(api "repos/$NAME/commits/$HEAD"); then
+              echo "$RESULT" | jq -c --arg name "$NAME" '{repo: $name, sha, message: .commit.message}' >> /tmp/commits.jsonl
+            fi
+          done < /tmp/pushes.txt
+
+          # The same commit can arrive in more than one push, so count each hash once
+          jq -s 'unique_by(.sha)' /tmp/commits.jsonl > /tmp/commits.json
+          COMMIT_COUNT=$(jq 'length' /tmp/commits.json)
+          REPOS=$(jq -r '[.[].repo] | unique | join(", ")' /tmp/commits.json)
 
           {
             echo "# Daily Learning Log - $DATE"
@@ -51,7 +69,7 @@ jobs:
               echo "- $COMMIT_COUNT commit(s) across: $REPOS"
               echo ""
               echo "### 📝 Commit messages:"
-              jq -r '.[].payload.commits[].message' /tmp/push_events.json | sed 's/^/- /'
+              jq -r '.[].message | split("\n")[0]' /tmp/commits.json | sed 's/^/- /'
             else
               echo "### 🎯 No commits recorded yet today."
             fi
@@ -63,7 +81,7 @@ jobs:
           {
             echo "# 📚 Daily Learning Journey"
             echo ""
-            echo "🎯 **Mission**: Automatically tracking my real GitHub activity."
+            echo "🎯 **Mission**: Automatically tracking my real public GitHub activity."
             echo ""
             echo "## 📊 Today's Activity ($DATE)"
             echo ""
